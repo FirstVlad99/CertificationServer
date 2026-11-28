@@ -1,12 +1,15 @@
 package ru.cert.certificationserver.model.entity;
 
 import jakarta.persistence.*;
+import org.springframework.data.annotation.CreatedDate;
+import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.OffsetDateTime;
 import java.util.Objects;
 
 @Entity
 @Table(name = "user_roles")
+@EntityListeners(AuditingEntityListener.class)
 public class UserRoleEntity {
   @EmbeddedId
   private UserRoleId id;
@@ -16,6 +19,12 @@ public class UserRoleEntity {
   @MapsId("userId")
   private UserEntity userEntity;
 
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "role_id", nullable = false)
+  @MapsId("roleId")
+  private RoleEntity roleEntity;
+
+  @CreatedDate
   @Column(name = "granted_at")
   private OffsetDateTime grantedAt;
 
@@ -62,5 +71,13 @@ public class UserRoleEntity {
   @Override
   public int hashCode() {
     return Objects.hash(id, userEntity, grantedAt);
+  }
+
+  public RoleEntity getRoleEntity() {
+    return roleEntity;
+  }
+
+  public void setRoleEntity(RoleEntity roleEntity) {
+    this.roleEntity = roleEntity;
   }
 }

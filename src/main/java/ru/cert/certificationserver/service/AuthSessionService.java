@@ -10,9 +10,13 @@ import ru.cert.certificationserver.dto.auth.event.ActivationEmailEvent;
 import ru.cert.certificationserver.dto.auth.event.ResetPasswordEmailEvent;
 import ru.cert.certificationserver.dto.auth.request.*;
 import ru.cert.certificationserver.exception.AuthException;
+import ru.cert.certificationserver.model.entity.RoleEntity;
 import ru.cert.certificationserver.model.entity.UserEntity;
+import ru.cert.certificationserver.model.entity.UserRoleEntity;
+import ru.cert.certificationserver.model.entity.UserRoleId;
 import ru.cert.certificationserver.model.enums.AuthErrorEnum;
 import ru.cert.certificationserver.model.enums.ErrorCodeEnum;
+import ru.cert.certificationserver.model.enums.UserRoleNameEnum;
 import ru.cert.certificationserver.model.enums.UserSystemStatusNameEnum;
 import ru.cert.certificationserver.model.redis.AuthSession;
 import ru.cert.certificationserver.model.redis.TokenPair;
@@ -23,6 +27,7 @@ import ru.cert.certificationserver.util.EmailNormalizer;
 
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -57,9 +62,20 @@ public class AuthSessionService {
       throw new AuthException(ErrorCodeEnum.CONFLICT, AuthErrorEnum.EMAIL_ALREADY_EXISTS);
     }
     UserEntity user = new UserEntity();
+    RoleEntity role = userReferenceResolver.getUserRole(UserRoleNameEnum.CUSTOMER);
+
     user.setEmail(normalizedEmail);
     user.setPasswordHash(passwordEncoder.encode(request.password()));
     user.setUserStatus(userReferenceResolver.userSystemStatus(UserSystemStatusNameEnum.PENDING_CONFIRMATION));
+
+    UserRoleEntity userRoleEntity = new UserRoleEntity();
+    // userId заполнится через @MapsId
+    userRoleEntity.setId(new UserRoleId(null,role.getId()));
+    userRoleEntity.setUserEntity(user);
+    userRoleEntity.setRoleEntity(role);
+
+    user.getRoles().add(userRoleEntity);
+
     userRepository.save(user);
     userRepository.flush();
     // outbox-pattern не использую, потеря письма не критична, т.к. есть resend-activation
@@ -116,6 +132,13 @@ public class AuthSessionService {
           ErrorCodeEnum.BAD_REQUEST,
           AuthErrorEnum.ACCOUNT_INACTIVE
       );
+    }
+
+    boolean hasRole = user.getRoles().stream()
+        .anyMatch(ur -> Objects.equals(ur.getRoleEntity().getName().name(), activeRole));
+
+    if (!hasRole) {
+      throw new AuthException(ErrorCodeEnum.FORBIDDEN, AuthErrorEnum.ROLE_NOT_ASSIGNED);
     }
 
     return createSession(user, userAgent, activeRole);

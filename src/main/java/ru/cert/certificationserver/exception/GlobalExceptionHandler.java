@@ -314,6 +314,7 @@ public class GlobalExceptionHandler {
       case TOKEN_EXPIRED -> "Token expired.";
       case ACCOUNT_INACTIVE -> "Account deactivated.";
       case EMAIL_ALREADY_EXISTS -> "Email already exists.";
+      case ROLE_NOT_ASSIGNED -> "User does not have the requested role.";
     };
   }
 

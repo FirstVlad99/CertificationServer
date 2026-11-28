@@ -17,11 +17,10 @@ import ru.cert.certificationserver.dto.auth.event.ResetPasswordEmailEvent;
 import ru.cert.certificationserver.dto.auth.request.*;
 import ru.cert.certificationserver.exception.AuthException;
 import ru.cert.certificationserver.kafka.email.MailProducer;
-import ru.cert.certificationserver.model.entity.UserEntity;
-import ru.cert.certificationserver.model.entity.UserSystemStatusEntity;
+import ru.cert.certificationserver.model.entity.*;
 import ru.cert.certificationserver.model.enums.AuthErrorEnum;
 import ru.cert.certificationserver.model.enums.ErrorCodeEnum;
-import ru.cert.certificationserver.model.enums.RoleNameEnum;
+import ru.cert.certificationserver.model.enums.UserRoleNameEnum;
 import ru.cert.certificationserver.model.enums.UserSystemStatusNameEnum;
 import ru.cert.certificationserver.model.redis.AuthSession;
 import ru.cert.certificationserver.model.redis.TokenPair;
@@ -90,6 +89,8 @@ class AuthSessionServiceTest {
 
     when(userRepository.existsByEmail(email))
         .thenReturn(false);
+    when(userReferenceResolver.getUserRole(UserRoleNameEnum.MEMBER))
+        .thenReturn(new RoleEntity(2,UserRoleNameEnum.CUSTOMER));
     when(passwordEncoder.encode("password"))
         .thenReturn("encoded-password");
     when(userReferenceResolver.userSystemStatus(UserSystemStatusNameEnum.PENDING_CONFIRMATION))
@@ -121,6 +122,45 @@ class AuthSessionServiceTest {
   }
 
   @Test
+  @DisplayName("register: должен назначить пользователю роль CUSTOMER")
+  void register_shouldAssignMemberRole() {
+    String email = "test@test.com";
+    RegisterRequest request = new RegisterRequest(email, "password");
+    UserSystemStatusEntity pendingStatus = TestUserStatuses.pendingConfirmation();
+
+    RoleEntity memberRole = new RoleEntity();
+    memberRole.setId(2);
+    memberRole.setName(UserRoleNameEnum.MEMBER);
+
+    when(userRepository.existsByEmail(email)).thenReturn(false);
+    when(passwordEncoder.encode("password")).thenReturn("encoded-password");
+    when(userReferenceResolver.userSystemStatus(UserSystemStatusNameEnum.PENDING_CONFIRMATION))
+        .thenReturn(pendingStatus);
+    when(userReferenceResolver.getUserRole(UserRoleNameEnum.MEMBER))
+        .thenReturn(memberRole);
+    when(userRepository.save(any(UserEntity.class))).thenAnswer(inv -> {
+      UserEntity u = inv.getArgument(0);
+      u.setId(1L);
+      return u;
+    });
+    when(sessionStore.saveIfAbsentActivationCode(anyString(), eq(1L))).thenReturn(true);
+
+    authService.register(request);
+
+    ArgumentCaptor<UserEntity> captor = ArgumentCaptor.forClass(UserEntity.class);
+    verify(userRepository).save(captor.capture());
+
+    UserEntity saved = captor.getValue();
+    assertEquals(1, saved.getRoles().size());
+
+    UserRoleEntity userRole = saved.getRoles().iterator().next();
+    assertEquals(memberRole, userRole.getRoleEntity());
+    assertEquals(saved, userRole.getUserEntity());
+    assertEquals(2, userRole.getId().getRoleId()); // roleId из @MapsId
+    // userId в UserRoleId до flush может быть null - Hibernate подставит его через @MapsId
+  }
+
+  @Test
   @DisplayName("register: должен создать пользователя при верном email с тэгом и password")
   void register_shouldCreateUserIfEmailContainsTag() {
     String email = "test+certification@test.com";
@@ -143,7 +183,8 @@ class AuthSessionServiceTest {
 
     // нужно замокать, т.к. redisTemplate null
     when(sessionStore.saveIfAbsentActivationCode(anyString(), eq(1L))).thenReturn(true);
-
+    when(userReferenceResolver.getUserRole(UserRoleNameEnum.MEMBER))
+        .thenReturn(new RoleEntity(2,UserRoleNameEnum.CUSTOMER));
     authService.register(request);
 
     ArgumentCaptor<UserEntity> captor = ArgumentCaptor.forClass(UserEntity.class);
@@ -278,30 +319,48 @@ class AuthSessionServiceTest {
   }
 
   @Test
-  @DisplayName("authenticate: должен вернуть token pair при успешной аутентификации")
-  void authenticate_shouldReturnTokenPair() {
-    LoginRequest request = new LoginRequest("test@test.com", "password",RoleNameEnum.CUSTOMER.name());
+  @DisplayName("authenticate: должен вернуть токены, если у пользователя есть запрошенная роль")
+  void authenticate_shouldSucceed_whenUserHasRole() {
+    String email = "test@test.com";
+    String activeRole = "CUSTOMER";
+    LoginRequest request = new LoginRequest(email, "password", activeRole);
+    UserSystemStatusEntity activeStatus = TestUserStatuses.active();
+
+    RoleEntity memberRole = new RoleEntity();
+    memberRole.setId(2);
+    memberRole.setName(UserRoleNameEnum.CUSTOMER);
+
+    UserEntity user = new UserEntity();
+    user.setId(1L);
+    user.setEmail(email);
+    user.setPasswordHash("encoded-password");
+    user.setUserStatus(activeStatus);
+
+    UserRoleEntity userRole = new UserRoleEntity();
+    userRole.setId(new UserRoleId(1L, 2));
+    userRole.setUserEntity(user);
+    userRole.setRoleEntity(memberRole);
+    user.getRoles().add(userRole);
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.of(user));
     when(passwordEncoder.matches("password", "encoded-password"))
         .thenReturn(true);
-    when(jwtProvider.generateAccess(eq(user), anyString(),eq(RoleNameEnum.CUSTOMER.name())))
+    when(jwtProvider.generateAccess(eq(user), anyString(),eq(UserRoleNameEnum.CUSTOMER.name())))
         .thenReturn("access-token");
-    when(jwtProvider.generateRefresh(eq(user), anyString(),eq(RoleNameEnum.CUSTOMER.name())))
+    when(jwtProvider.generateRefresh(eq(user), anyString(),eq(UserRoleNameEnum.CUSTOMER.name())))
         .thenReturn("refresh-token");
 
-    TokenPair result = authService.authenticate(request, "Chrome");
+    TokenPair result = authService.authenticate(request, "test-agent");
 
     assertNotNull(result);
-
     verify(sessionStore).save(eq(user.getId()), any(AuthSession.class));
   }
 
   @Test
   @DisplayName("authenticate: неизвестная почта неотличима от неверного пароля (иначе почты перебираются злоумышленником)")
   void authenticate_shouldThrowIfUserNotFound() {
-    LoginRequest request = new LoginRequest("test@test.com", "password", RoleNameEnum.CUSTOMER.name());
+    LoginRequest request = new LoginRequest("test@test.com", "password", UserRoleNameEnum.CUSTOMER.name());
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.empty());
@@ -320,7 +379,7 @@ class AuthSessionServiceTest {
     UserSystemStatusEntity confirmationStatus = TestUserStatuses.pendingConfirmation();
     user.setUserStatus(confirmationStatus);
 
-    LoginRequest request = new LoginRequest("test@test.com", "password",RoleNameEnum.CUSTOMER.name());
+    LoginRequest request = new LoginRequest("test@test.com", "password", UserRoleNameEnum.CUSTOMER.name());
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.of(user));
@@ -337,7 +396,7 @@ class AuthSessionServiceTest {
   @Test
   @DisplayName("authenticate: должен выбросить ошибку при неверном пароле")
   void authenticate_shouldThrowIfBadCredentials() {
-    LoginRequest request = new LoginRequest("test@test.com", "wrong",RoleNameEnum.CUSTOMER.name());
+    LoginRequest request = new LoginRequest("test@test.com", "wrong", UserRoleNameEnum.CUSTOMER.name());
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.of(user));
@@ -357,7 +416,7 @@ class AuthSessionServiceTest {
     UserSystemStatusEntity inactiveStatus = TestUserStatuses.inactive();
     user.setUserStatus(inactiveStatus);
 
-    LoginRequest request = new LoginRequest("test@test.com", "password",RoleNameEnum.CUSTOMER.name());
+    LoginRequest request = new LoginRequest("test@test.com", "password", UserRoleNameEnum.CUSTOMER.name());
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.of(user));
@@ -377,7 +436,7 @@ class AuthSessionServiceTest {
     UserSystemStatusEntity inactiveStatus = TestUserStatuses.inactive();
     user.setUserStatus(inactiveStatus);
 
-    LoginRequest request = new LoginRequest("test@test.com", "wrong", RoleNameEnum.CUSTOMER.name());
+    LoginRequest request = new LoginRequest("test@test.com", "wrong", UserRoleNameEnum.CUSTOMER.name());
 
     when(userRepository.findByEmail(any()))
         .thenReturn(Optional.of(user));
@@ -399,13 +458,13 @@ class AuthSessionServiceTest {
     AuthSession session = AuthSession.builder()
         .setSessionId("sid")
         .setRefreshHash("hash")
-        .setActiveRole(RoleNameEnum.CUSTOMER.name())
+        .setActiveRole(UserRoleNameEnum.CUSTOMER.name())
         .build();
 
     when(jwtProvider.parse("refresh")).thenReturn(claims);
     when(claims.getSubject()).thenReturn("1");
     when(claims.get("sid", String.class)).thenReturn("sid");
-    when(claims.get("role", String.class)).thenReturn(RoleNameEnum.CUSTOMER.name());
+    when(claims.get("role", String.class)).thenReturn(UserRoleNameEnum.CUSTOMER.name());
 
     when(sessionStore.find(1L, "sid"))
         .thenReturn(Optional.of(session));
@@ -413,10 +472,10 @@ class AuthSessionServiceTest {
     when(userRepository.findById(1L))
         .thenReturn(Optional.of(user));
 
-    when(jwtProvider.generateAccess(user, "sid", RoleNameEnum.CUSTOMER.name()))
+    when(jwtProvider.generateAccess(user, "sid", UserRoleNameEnum.CUSTOMER.name()))
         .thenReturn("access");
 
-    when(jwtProvider.generateRefresh(user, "sid", RoleNameEnum.CUSTOMER.name()))
+    when(jwtProvider.generateRefresh(user, "sid", UserRoleNameEnum.CUSTOMER.name()))
         .thenReturn("refresh-new");
 
     session.setRefreshHash(
@@ -452,7 +511,7 @@ class AuthSessionServiceTest {
     String refreshToken = "some-refresh-token";
     Long userId = 1L;
     String sessionId = "session-1";
-    String activeRole = RoleNameEnum.CUSTOMER.name();
+    String activeRole = UserRoleNameEnum.CUSTOMER.name();
 
     Claims claims = mock(Claims.class);
     when(claims.getSubject()).thenReturn(String.valueOf(userId));
@@ -464,7 +523,7 @@ class AuthSessionServiceTest {
     AuthSession session = AuthSession.builder()
         .setSessionId("sid")
         .setRefreshHash("hash")
-        .setActiveRole(RoleNameEnum.CUSTOMER.name())
+        .setActiveRole(UserRoleNameEnum.CUSTOMER.name())
         .build();
     session.setRefreshHash("completely-different-hash");
 
@@ -486,7 +545,7 @@ class AuthSessionServiceTest {
     String refreshToken = "some-refresh-token";
     Long userId = user.getId();
     String sessionId = "session-1";
-    String activeRole = RoleNameEnum.CUSTOMER.name();
+    String activeRole = UserRoleNameEnum.CUSTOMER.name();
 
     Claims claims = mock(Claims.class);
     when(claims.getSubject()).thenReturn(String.valueOf(userId));
@@ -498,7 +557,7 @@ class AuthSessionServiceTest {
     AuthSession session = AuthSession.builder()
         .setSessionId("sid")
         .setRefreshHash("hash")
-        .setActiveRole(RoleNameEnum.CUSTOMER.name())
+        .setActiveRole(UserRoleNameEnum.CUSTOMER.name())
         .build();
     session.setRefreshHash(HashUtils.sha256(refreshToken));
     when(sessionStore.find(userId, sessionId)).thenReturn(Optional.of(session));
@@ -560,9 +619,9 @@ class AuthSessionServiceTest {
         .thenReturn(Optional.of(1L));
     when(userRepository.findById(1L))
         .thenReturn(Optional.of(user));
-    when(jwtProvider.generateAccess(eq(user), anyString(),eq(RoleNameEnum.CUSTOMER.name())))
+    when(jwtProvider.generateAccess(eq(user), anyString(),eq(UserRoleNameEnum.CUSTOMER.name())))
         .thenReturn("access-token");
-    when(jwtProvider.generateRefresh(eq(user), anyString(), eq(RoleNameEnum.CUSTOMER.name())))
+    when(jwtProvider.generateRefresh(eq(user), anyString(), eq(UserRoleNameEnum.CUSTOMER.name())))
         .thenReturn("refresh-token");
     when(userReferenceResolver.userSystemStatus(UserSystemStatusNameEnum.ACTIVE))
         .thenReturn(activeStatus);

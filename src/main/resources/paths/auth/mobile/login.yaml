@@ -19,6 +19,8 @@ post:
         application/json:
           schema:
             $ref: '../../../components/schemas.yaml#/schemas/TokensMobileResponse'
+    '403':
+      $ref: '../../../components/responses.yaml#/ForbiddenError'
     '401':
       $ref: '../../../components/responses.yaml#/UnauthorizedError'
     '400':

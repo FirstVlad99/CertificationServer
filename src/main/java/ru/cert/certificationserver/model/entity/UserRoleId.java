@@ -4,7 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import ru.cert.certificationserver.model.enums.RoleNameEnum;
+import ru.cert.certificationserver.model.enums.UserRoleNameEnum;
 
 import java.io.Serializable;
 import java.util.Objects;
@@ -15,28 +15,15 @@ public class UserRoleId implements Serializable {
   @Column(name = "user_id")
   private Long userId;
 
-  @Enumerated(EnumType.STRING)
-  @Column(name = "role_name")
-  private RoleNameEnum roleName;
+  @Column(name = "role_id")
+  private Integer roleId;
 
   public UserRoleId() {
   }
 
-  public UserRoleId(Long userId, RoleNameEnum roleName) {
+  public UserRoleId(Long userId, Integer roleId) {
     this.userId = userId;
-    this.roleName = roleName;
-  }
-
-  @Override
-  public boolean equals(Object o) {
-    if (o == null || getClass() != o.getClass()) return false;
-    UserRoleId that = (UserRoleId) o;
-    return Objects.equals(userId, that.userId) && roleName == that.roleName;
-  }
-
-  @Override
-  public int hashCode() {
-    return Objects.hash(userId, roleName);
+    this.roleId = roleId;
   }
 
   public Long getUserId() {
@@ -47,11 +34,23 @@ public class UserRoleId implements Serializable {
     this.userId = userId;
   }
 
-  public RoleNameEnum getRoleName() {
-    return roleName;
+  public Integer getRoleId() {
+    return roleId;
   }
 
-  public void setRoleName(RoleNameEnum roleName) {
-    this.roleName = roleName;
+  public void setRoleId(Integer roleId) {
+    this.roleId = roleId;
+  }
+
+  @Override
+  public boolean equals(Object o) {
+    if (o == null || getClass() != o.getClass()) return false;
+    UserRoleId that = (UserRoleId) o;
+    return Objects.equals(userId, that.userId) && Objects.equals(roleId, that.roleId);
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(userId, roleId);
   }
 }
