@@ -17,6 +17,25 @@ UnauthorizedError:
             description: Человекочитаемое описание для разработчиков.
             example: 'Invalid login or password'
 
+ForbiddenError:
+  description: Доступ запрещён (аутентификация пройдена, но у пользователя нет прав на выполнение операции)
+  content:
+    application/json:
+      schema:
+        type: object
+        required:
+          - code
+          - message
+        properties:
+          code:
+            type: string
+            description: Машиночитаемый код ошибки.
+            example: 'ROLE_NOT_ASSIGNED'
+          message:
+            type: string
+            description: Человекочитаемое описание для разработчиков.
+            example: 'User does not have the requested role'
+
 ConflictError:
   description: Конфликт с существующим ресурсом
   content:
